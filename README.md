@@ -1,5 +1,5 @@
 # SocialListeningPro - X + Instagram + Facebook + TikTok
-- X (Twitter) via twitterapi.io (free-tier pacing)
+- X (Twitter) por tema o usuario con búsqueda avanzada
 - Instagram/Facebook con selector de proveedor: `Apify`, `ScrapeCreators` o `Bright Data`
 - TikTok via Apify Store actors (usa `APIFY_TOKEN`)
 - Visualizaciones, sentimiento en espanol, export CSV/Excel con fix de timezone
@@ -11,7 +11,7 @@
 ## Pasos local
 ```powershell
 Copy-Item .env.example .env
-notepad .env   # completa TWITTERAPI_IO_KEY y los providers que vayas a usar
+notepad .env   # completa BLIPBIRD_API_KEY para X y los providers que vayas a usar
 docker compose up --build -d
 # modo dev:
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
@@ -20,7 +20,8 @@ Abre: http://localhost:8501
 
 ## Streamlit Cloud (produccion)
 Configura estos secrets en la app:
-- `TWITTERAPI_IO_KEY`
+- `BLIPBIRD_API_KEY` para activar búsquedas de pago en X. Se cobran los resultados devueltos antes de eliminar duplicados y aplicar el límite local, con un mínimo por página. La consulta puede recorrer varias páginas.
+- `TWITTERAPI_IO_KEY` solo se usa si no hay clave de Blipbird. TwitterAPI.io dejó de operar. Para desactivar X, quita ambas claves. Las demás plataformas conservan sus proveedores.
 - `APIFY_TOKEN`
 - `SCRAPECREATORS_API_KEY`
 - `BRIGHTDATA_API_TOKEN`
