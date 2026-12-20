@@ -1,4 +1,4 @@
-﻿# Streamlit Social Listening: X (twitterapi.io) + Instagram/Facebook/TikTok (Apify)
+﻿# Streamlit Social Listening: X + Instagram/Facebook/TikTok (Apify)
 # Optimizado por "JP" Persona - V6.8.2 (IG keyword fixed + FB search actor + Apify v2 robust runs + Excel export dedup)
 # UI: EspaÃ±ol | Feat: Stealth Credentials + Email Reporting + AI Analyst (Specific Citations) + Debug Tools
 
@@ -40,7 +40,10 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 SCL_TZ = pytz.timezone("America/Santiago")
-API_URL_X = "https://api.twitterapi.io/twitter/tweet/advanced_search"
+X_SEARCH_URLS = {
+    "twitterapi.io": "https://api.twitterapi.io/twitter/tweet/advanced_search",
+    "blipbird": "https://api.blipbird.com/twitter/tweet/advanced_search",
+}
 SCRAPECREATORS_BASE_URL = "https://api.scrapecreators.com"
 BRIGHTDATA_BASE_URL = "https://api.brightdata.com"
 
@@ -1592,11 +1595,12 @@ def normalize_common_optimized(rows: List[Dict], platform: str) -> pd.DataFrame:
 # =============================================================================
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def fetch_x_cached(api_key: str, query: str, limit: int) -> pd.DataFrame:
+def fetch_x_cached(api_key: str, query: str, limit: int, x_provider: str) -> pd.DataFrame:
     log_message(f"Fetching X con query: {query}", "info")
     headers = {"x-api-key": api_key}
     all_rows = []
     cursor = None
+    seen_cursors = set()
     max_loops = (limit // 20) + 5
 
     for loop_num in range(max_loops):
@@ -1605,7 +1609,10 @@ def fetch_x_cached(api_key: str, query: str, limit: int) -> pd.DataFrame:
         if cursor:
             params["cursor"] = cursor
         try:
-            r = requests.get(API_URL_X, headers=headers, params=params, timeout=20)
+            r = requests.get(
+                X_SEARCH_URLS[x_provider], headers=headers, params=params,
+                timeout=20, allow_redirects=False,
+            )
 
             if st.session_state.get("debug_mode"):
                 st.session_state["api_responses"][f"x_request_{loop_num}"] = {
@@ -1615,11 +1622,12 @@ def fetch_x_cached(api_key: str, query: str, limit: int) -> pd.DataFrame:
                 }
 
             if r.status_code != 200:
-                log_message(f"Error API X: {r.status_code}", "warning", {"text": r.text[:250]})
-                break
+                raise RuntimeError(f"Error API X: HTTP {r.status_code}")
 
             data = r.json()
-            tweets = data.get("tweets", [])
+            if data.get("status") == "error" or not isinstance(data.get("tweets"), list):
+                raise RuntimeError("Respuesta de búsqueda X inválida")
+            tweets = data["tweets"]
             if not tweets:
                 break
 
@@ -1642,19 +1650,20 @@ def fetch_x_cached(api_key: str, query: str, limit: int) -> pd.DataFrame:
                 break
 
             cursor = data.get("next_cursor") if data.get("has_next_page") else None
-            if not cursor:
+            if not cursor or cursor in seen_cursors:
                 break
+            seen_cursors.add(cursor)
 
-        except Exception as e:
-            log_message(f"Excepcion en fetch_x: {e}", "error", {"traceback": traceback.format_exc()})
-            break
+        except (requests.RequestException, ValueError) as exc:
+            # No guardar un fallo de red como resultado vacío durante una hora.
+            raise RuntimeError("No se pudo consultar X") from exc
 
     deduped_rows = dedup_normalized_posts(all_rows)
     removed = len(all_rows) - len(deduped_rows)
     if removed > 0:
         log_message(f"X dedup elimino {removed} posts duplicados", "info")
     log_message(f"Total tweets obtenidos: {len(deduped_rows)}", "info")
-    return normalize_common_optimized(deduped_rows, "x")
+    return normalize_common_optimized(deduped_rows[:limit], "x")
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def fetch_facebook_cached(
@@ -2298,13 +2307,17 @@ st.sidebar.divider()
 
 st.sidebar.subheader("🔐 Credenciales API")
 
-env_x = env("TWITTERAPI_IO_KEY")
+blipbird_key = (env("BLIPBIRD_API_KEY") or "").strip()
+x_provider = "blipbird" if blipbird_key else "twitterapi.io"
+env_x = blipbird_key or env("TWITTERAPI_IO_KEY")
 if env_x:
     api_x = env_x
-    st.sidebar.success("✅ X API cargada desde secrets/config")
+    st.sidebar.success(f"✅ X API configurada ({x_provider})")
+    if blipbird_key:
+        st.sidebar.caption("X cobra por resultados antes del filtrado, con un mínimo por página.")
 else:
     api_x = None
-    st.sidebar.error("❌ X API no configurada (define TWITTERAPI_IO_KEY en Streamlit Secrets)")
+    st.sidebar.error("❌ X API no configurada (define BLIPBIRD_API_KEY en Streamlit Secrets)")
 
 env_apify = env("APIFY_TOKEN")
 if env_apify:
@@ -2374,14 +2387,14 @@ if run_btn:
 
         if platform.startswith("X"):
             if not api_x:
-                st.error("Falta API Key X. Configura TWITTERAPI_IO_KEY en Streamlit Secrets.")
+                st.error("Falta API Key X. Configura BLIPBIRD_API_KEY en Streamlit Secrets.")
                 log_message("API Key X no configurada", "error")
                 st.stop()
             if "usuario" in search_mode:
                 q = compose_query_x_user(username_input, lang, exclude_rt, exclude_repl, d1, d2, filter_chile)
             else:
                 q = compose_query_x(topic, lang, exclude_rt, exclude_repl, d1, d2, filter_chile)
-            df = fetch_x_cached(api_x, q, limit)
+            df = fetch_x_cached(api_x, q, limit, x_provider)
 
         elif platform == "Facebook":
             if search_mode == "Por tematica" and not tokens:
